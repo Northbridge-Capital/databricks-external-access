@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -53,7 +54,7 @@ def table_info(
 
 
 @pytest.fixture
-def workspace(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+def workspace(monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
     """A fake Databricks client; tests set the attributes they exercise."""
     credentials = SimpleNamespace(
         generate_temporary_table_credentials=raises(AssertionError("unexpected credentials call"))
@@ -65,8 +66,12 @@ def workspace(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         temporary_table_credentials=credentials,
         metastores=SimpleNamespace(summary=lambda: SimpleNamespace(region="eu-west-1")),
     )
-    monkeypatch.setattr(_workspace, "client", lambda: ws)
-    return ws
+    # Patched at the SDK boundary, so the package's own sign-in code runs.
+    monkeypatch.setenv("DATABRICKS_HOST", "https://dbc-test.cloud.databricks.com")
+    monkeypatch.setattr(_workspace, "WorkspaceClient", lambda host, auth_type: ws)
+    _workspace.client.cache_clear()
+    yield ws
+    _workspace.client.cache_clear()
 
 
 def serve(ws: SimpleNamespace, info: TableInfo, storage: Path | str) -> None:

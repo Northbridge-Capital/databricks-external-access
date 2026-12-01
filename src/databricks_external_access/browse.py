@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-# `_workspace` is this package's private module; it is called as an attribute so tests can patch it.
-# pyright: reportPrivateUsage=false
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from databricks.sdk.service.catalog import TableInfo
 
-from . import _workspace
-from ._workspace import explain, required, table_info, table_kind
+from ._workspace import client, explain, required, table_info, table_kind
 from .errors import Error
 
 # Databricks-managed catalogs that `overview()` skips unless asked for by name.
@@ -92,7 +89,7 @@ def catalogs() -> list[Entry]:
         No workspace is configured.
     """
     with explain("listing catalogs"):
-        found = _workspace.client().catalogs.list()
+        found = client().catalogs.list()
         return [Entry(required(c.name, "catalog name"), c.comment) for c in found]
 
 
@@ -120,7 +117,7 @@ def schemas(catalog: str) -> list[Entry]:
         No workspace is configured.
     """
     with explain(f"listing schemas in {catalog}"):
-        found = _workspace.client().schemas.list(catalog)
+        found = client().schemas.list(catalog)
         return [Entry(required(s.full_name, f"schema name in {catalog}"), s.comment) for s in found]
 
 
@@ -151,7 +148,7 @@ def tables(schema: str) -> list[Table]:
     if not name:
         raise Error(f"Expected a schema as 'catalog.schema', got {schema!r}.")
     with explain(f"listing tables in {schema}"):
-        return [_to_table(t) for t in _workspace.client().tables.list(catalog, name)]
+        return [_to_table(t) for t in client().tables.list(catalog, name)]
 
 
 def overview(catalog: str | None = None) -> None:
@@ -178,6 +175,7 @@ def overview(catalog: str | None = None) -> None:
         No workspace is configured.
     """
     names = [catalog] if catalog else [c.name for c in catalogs() if c.name not in _MANAGED]
+    # One request per schema, all network-bound, so a large workspace is listed in parallel.
     with ThreadPoolExecutor(max_workers=8) as pool:
         schema_names = {
             name: [s.name for s in found if catalog or not s.name.endswith(".information_schema")]

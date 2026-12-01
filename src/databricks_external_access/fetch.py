@@ -7,8 +7,6 @@ writes the result as Parquet, which every dataframe framework can load.
 
 from __future__ import annotations
 
-# `_workspace` is this package's private module; it is called as an attribute so tests can patch it.
-# pyright: reportPrivateUsage=false
 import os
 import re
 import sys
@@ -27,8 +25,7 @@ from databricks.sdk.service.catalog import (
     TableType,
 )
 
-from . import _workspace
-from ._workspace import explain, required, table_info, table_kind
+from ._workspace import client, explain, required, table_info, table_kind
 from .errors import AccessDenied, Error, UnsupportedTable
 
 # Unity Catalog can vend credentials only for these; views, foreign and shared
@@ -136,7 +133,7 @@ def _credentials(info: TableInfo, full_name: str) -> tuple[str, AwsCredentials]:
     """Return the table's storage path and short-lived read credentials."""
     with explain(f"requesting read credentials for {full_name}"):
         try:
-            api = _workspace.client().temporary_table_credentials
+            api = client().temporary_table_credentials
             vended = api.generate_temporary_table_credentials(
                 table_id=info.table_id, operation=TableOperation.READ
             )
@@ -157,7 +154,7 @@ def _credentials(info: TableInfo, full_name: str) -> tuple[str, AwsCredentials]:
 def _region(full_name: str) -> str:
     """Return the metastore's AWS region."""
     with explain(f"reading the metastore region for {full_name}"):
-        region = _workspace.client().metastores.summary().region
+        region = client().metastores.summary().region
     return required(region, f"metastore region for {full_name}")
 
 

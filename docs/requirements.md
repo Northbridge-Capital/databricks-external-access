@@ -53,9 +53,8 @@ as Parquet, without Databricks compute and without shared secrets.
 ## Out of scope
 
 Managing grants or any Databricks object; running queries on Databricks compute; writing to
-Databricks; non-AWS clouds; headless authentication (tokens, OAuth M2M); a CLI. A **Databricks
-Connect** backend for data too large for a laptop is a planned extension, not built (see
-[design.md](design.md#extending-the-package)).
+Databricks; non-AWS clouds; headless authentication (tokens, OAuth M2M); a CLI; a Databricks Connect backend
+for data too large for a laptop.
 
 ## Verification status
 
