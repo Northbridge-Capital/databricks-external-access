@@ -23,7 +23,7 @@ login()/client()  ->  browse (SDK)  ->  describe(name)  ->  fetch(name, ...)
 |---|---|
 | `_workspace.py` | Workspace URL (`login`, `DATABRICKS_HOST`), the signed-in SDK client, error translation. The only place that knows how authentication works. |
 | `browse.py` | `catalogs`, `schemas`, `tables`, `describe`, `overview` and their dataclasses. |
-| `fetch.py` | `fetch`, as small steps: `_credentials`, `_connect`, `_announce_size`, `_select`, `_write`. The only module that knows about the read engine and the cloud. |
+| `fetch.py` | `fetch` and its steps: checking the table, vended credentials, the DuckDB connection, the logical rows, writing the file. The only module that knows about the read engine and the cloud. |
 | `errors.py` | The public exception hierarchy. |
 
 ## Decisions
@@ -57,6 +57,9 @@ The goal was the fewest dependencies and the least code.
 
 ## Trade-offs
 
+- **`overview` lists schemas with up to 8 threads.** It sends one request per catalog and per
+  schema, all waiting on the network. The speed-up has not been measured on a real workspace;
+  if it ever matters, measure before changing the pool size or going serial.
 - **Pipeline bookkeeping columns.** Lakeflow stores extra columns in a table's files that the
   logical table hides: streaming tables written by `apply_changes` keep `__DeleteVersion`,
   `__MEETS_DROP_EXPECTATIONS` and others, and some materialized views keep helper columns such as
@@ -78,16 +81,6 @@ The goal was the fewest dependencies and the least code.
 
 ## Extending the package
 
-The seams are in place; build them when a consumer exists, not before.
-
-- **Databricks Connect** (data too large for a laptop): authentication is already one function,
-  `_workspace.client()`, whose `config` a Connect session can reuse. Add a function beside
-  `fetch` and keep `fetch.py` the only module that knows about engines.
-- **Another cloud:** `fetch._credentials` and `fetch._connect` are the only places that assume
-  AWS credentials and S3.
-- **Another output format:** `fetch._write` is the only place that writes a file.
-- **New table kinds:** `fetch._READABLE_KINDS` / `_READABLE_FORMATS` and the pipeline handling in
-  `_credentials`.
-
-Anything that adds a runtime dependency, an option kept "just in case", or a second way to do an
-existing thing should be discussed in an issue first (see CONTRIBUTING.md).
+Build an extension when a consumer exists, not before: anything that adds a runtime dependency,
+an option kept "just in case", or a second way to do an existing thing is discussed in an issue
+first (see CONTRIBUTING.md). Out-of-scope work is listed in [requirements.md](requirements.md).

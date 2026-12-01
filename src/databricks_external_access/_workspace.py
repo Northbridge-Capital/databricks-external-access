@@ -11,6 +11,7 @@ from pathlib import Path
 from databricks.sdk import WorkspaceClient
 from databricks.sdk import errors as sdk
 from databricks.sdk.errors.base import DatabricksError
+from databricks.sdk.oauth import TokenCache
 from databricks.sdk.service.catalog import TableInfo
 
 from .errors import AccessDenied, Error, NotFound, NotSignedIn
@@ -18,7 +19,7 @@ from .errors import AccessDenied, Error, NotFound, NotSignedIn
 # Where `login` remembers the workspace URL.
 SAVED_HOST = "~/.config/databricks-external-access/host"
 # Where the SDK caches the OAuth tokens of the browser sign-in.
-TOKEN_CACHE = "~/.config/databricks-sdk-py/oauth"  # noqa: S105 -- a path, not a credential
+TOKEN_CACHE = TokenCache.BASE_PATH
 
 
 def login(host: str) -> None:
@@ -71,9 +72,7 @@ def _normalize(host: str) -> str:
     return host
 
 
-# Your identity provider (for example Google or Okta SSO) does the authentication. The first call
-# opens a browser; the SDK caches and refreshes the token afterwards. A future Databricks Connect
-# session would take its auth from `client().config`.
+# Your identity provider (for example Google or Okta SSO) authenticates; the SDK caches the token.
 @cache
 def client() -> WorkspaceClient:
     """Return the cached SDK client, signing in through the browser the first time."""
