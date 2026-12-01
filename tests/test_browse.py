@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import raises, table_info
 from databricks.sdk.errors import NotFound, PermissionDenied, Unauthenticated
+from databricks.sdk.errors.base import DatabricksError
 from databricks.sdk.service.catalog import CatalogInfo, SchemaInfo
 
 import databricks_external_access as dc
@@ -64,6 +65,20 @@ def test_databricks_failures_become_actionable_errors(
         dc.catalogs()
 
     assert isinstance(raised.value, dc.Error)
+
+
+def test_any_other_databricks_failure_is_a_package_error(workspace: SimpleNamespace):
+    workspace.catalogs.list = raises(DatabricksError("internal hiccup"))
+
+    with pytest.raises(dc.Error, match="Databricks failed while listing catalogs: internal hiccup"):
+        dc.catalogs()
+
+
+def test_a_missing_name_from_databricks_is_an_error(workspace: SimpleNamespace):
+    workspace.catalogs.list = lambda: [CatalogInfo(name=None)]
+
+    with pytest.raises(dc.Error, match="no catalog name"):
+        dc.catalogs()
 
 
 def test_error_drops_sdk_config_diagnostics(workspace: SimpleNamespace):
@@ -132,9 +147,9 @@ def test_failed_login_keeps_the_previous_workspace(
 ):
     saved_host.parent.mkdir()
     saved_host.write_text("https://good\n")
-    monkeypatch.setattr(_workspace, "WorkspaceClient", raises(RuntimeError("sign-in failed")))
+    monkeypatch.setattr(_workspace, "WorkspaceClient", raises(ValueError("sign-in failed")))
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(dc.NotSignedIn, match="sign-in failed"):
         dc.login("https://typo")
 
     assert saved_host.read_text() == "https://good\n"

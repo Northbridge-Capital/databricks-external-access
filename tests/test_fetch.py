@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import duckdb
 import pytest
-from conftest import SECRET, raises, serve, table_info
+from conftest import APPLY_CHANGES, RECONCILIATION, SECRET, raises, serve, table_info
 from databricks.sdk.errors import BadRequest, PermissionDenied
 from databricks.sdk.service.catalog import DataSourceFormat, TableType
 from deltalake import write_deltalake
@@ -24,7 +24,7 @@ def test_fetch_writes_the_logical_table(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ):
-    serve(workspace, table_info(), delta_table)
+    serve(workspace, table_info(properties=APPLY_CHANGES), delta_table)
 
     path = dc.fetch("dev.silver.prices", dest=tmp_path / "out")
 
@@ -39,7 +39,7 @@ def test_fetch_writes_the_logical_table(
 def test_output_is_named_after_the_canonical_table_name(
     workspace: SimpleNamespace, delta_table: Path, tmp_path: Path
 ):
-    serve(workspace, table_info(name="dev.silver.prices"), delta_table)
+    serve(workspace, table_info(name="dev.silver.prices", properties=APPLY_CHANGES), delta_table)
 
     path = dc.fetch("`dev`.`silver`.`PRICES`", dest=tmp_path / "out")
 
@@ -47,7 +47,7 @@ def test_output_is_named_after_the_canonical_table_name(
 
 
 def test_fetch_slice(workspace: SimpleNamespace, delta_table: Path, tmp_path: Path):
-    serve(workspace, table_info(), delta_table)
+    serve(workspace, table_info(properties=APPLY_CHANGES), delta_table)
 
     path = dc.fetch("dev.silver.prices", columns=["price"], where="ticker = 'DDD'", dest=tmp_path)
 
@@ -92,13 +92,143 @@ def test_size_is_reported_before_data_is_read(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ):
-    serve(workspace, table_info(), delta_table)
+    serve(workspace, table_info(properties=APPLY_CHANGES), delta_table)
 
-    with pytest.raises(duckdb.Error):
+    with pytest.raises(dc.Error):
         dc.fetch("dev.silver.prices", where="no_such_column = 1", dest=tmp_path / "out")
 
     assert "Parquet files" in capsys.readouterr().err
-    assert list((tmp_path / "out").glob("*")) == []  # no partial file left behind
+
+
+def test_a_failed_fetch_leaves_no_partial_file(
+    workspace: SimpleNamespace, delta_table: Path, tmp_path: Path
+):
+    serve(workspace, table_info(properties=APPLY_CHANGES), delta_table)
+
+    with pytest.raises(dc.Error):
+        dc.fetch("dev.silver.prices", where="price / 0 > 'x'", dest=tmp_path / "out")
+
+    assert list((tmp_path / "out").glob("*")) == []
+
+
+@pytest.mark.parametrize(
+    ("slice_", "message"),
+    [
+        ({"where": "no_such_column = 1"}, "with these columns or this where="),
+        ({"where": "ticker = "}, "with these columns or this where="),
+        ({"columns": ["nope"]}, "with these columns or this where="),
+        ({"columns": []}, "No columns to fetch"),
+    ],
+)
+def test_a_bad_slice_is_a_package_error(
+    workspace: SimpleNamespace,
+    delta_table: Path,
+    tmp_path: Path,
+    slice_: dict[str, object],
+    message: str,
+):
+    serve(workspace, table_info(properties=APPLY_CHANGES), delta_table)
+
+    with pytest.raises(dc.Error, match=message):
+        dc.fetch("dev.silver.prices", dest=tmp_path, **slice_)  # type: ignore[arg-type]
+
+
+def test_only_the_recorded_filters_are_applied(
+    workspace: SimpleNamespace, delta_table: Path, tmp_path: Path
+):
+    deletes_only = {RECONCILIATION: "SELECT * FROM t WHERE (`t`.__DeleteVersion IS NULL)"}
+    serve(workspace, table_info(properties=deletes_only), delta_table)
+
+    path = dc.fetch("dev.silver.prices", dest=tmp_path)
+
+    # Only the deleted row goes; the expectation-failing row stays, as the table defines.
+    assert read(path, "SELECT ticker FROM {} ORDER BY ticker") == [("AAA",), ("CCC",), ("DDD",)]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT * FROM t WHERE __DeleteVersion IS NULL AND __START_AT IS NOT NULL",
+        "SELECT * FROM t JOIN u ON t.k = u.k WHERE __DeleteVersion IS NULL",
+        "SELECT * FROM (SELECT * FROM t) WHERE __DeleteVersion IS NULL",
+        "SELECT k, max(v) FROM t GROUP BY k",
+    ],
+)
+def test_a_reconciliation_query_beyond_known_filters_is_refused(
+    workspace: SimpleNamespace, delta_table: Path, tmp_path: Path, query: str
+):
+    serve(workspace, table_info(properties={RECONCILIATION: query}), delta_table)
+
+    with pytest.raises(dc.UnsupportedTable, match="refuses rather than return the wrong rows"):
+        dc.fetch("dev.silver.prices", dest=tmp_path / "out")
+
+    assert list((tmp_path / "out").glob("*")) == []
+
+
+def test_helper_columns_of_a_materialized_view_are_dropped(
+    workspace: SimpleNamespace, tmp_path: Path
+):
+    import pyarrow as pa
+
+    storage = tmp_path / "view"
+    write_deltalake(
+        storage,
+        pa.table({"ticker": ["AAA"], "price": ["1"], "__DECOMP_GENERATED_count_0": [1]}),
+    )
+    serve(workspace, table_info(kind=TableType.MATERIALIZED_VIEW), storage)
+
+    path = dc.fetch("dev.silver.prices", dest=tmp_path)
+
+    assert read(path) == [("AAA", "1")]
+
+
+def test_bookkeeping_columns_without_a_reconciliation_query_are_refused(
+    workspace: SimpleNamespace, delta_table: Path, tmp_path: Path
+):
+    serve(workspace, table_info(), delta_table)
+
+    with pytest.raises(dc.UnsupportedTable, match="__DeleteVersion, __MEETS_DROP_EXPECTATIONS"):
+        dc.fetch("dev.silver.prices", dest=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("region", "no metastore region"),
+        ("full_name", "no full name"),
+        ("columns", "No columns to fetch"),
+    ],
+)
+def test_missing_values_from_databricks_are_errors(
+    workspace: SimpleNamespace, delta_table: Path, tmp_path: Path, change: str, message: str
+):
+    info = table_info(properties=APPLY_CHANGES)
+    if change == "full_name":
+        info.full_name = None
+    if change == "columns":
+        info.columns = []
+    serve(workspace, info, delta_table)
+    if change == "region":
+        workspace.metastores.summary = lambda: SimpleNamespace(region=None)
+
+    with pytest.raises(dc.Error, match=message):
+        dc.fetch("dev.silver.prices", dest=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("failure", "error"),
+    [
+        (duckdb.HTTPException("HTTP 403 Forbidden"), dc.AccessDenied),
+        (duckdb.IOException("Failed to download extension delta"), dc.Error),
+    ],
+)
+def test_storage_and_extension_failures_are_package_errors(
+    failure: duckdb.Error, error: type[dc.Error]
+):
+    from databricks_external_access.fetch import _reading
+
+    with pytest.raises(error, match=r"dev\.silver\.prices"), _reading("dev.silver.prices"):
+        raise failure
 
 
 @pytest.mark.parametrize(

@@ -16,10 +16,10 @@ as Parquet, without Databricks compute and without shared secrets.
 | F1 | Browse catalogs, schemas and tables with descriptions and columns, and see everything in one call. | `tests/test_browse.py`; integration `test_browse` |
 | F2 | Fetch a table, or a slice (`columns`, `where`, `limit`), to a local Parquet file. | `tests/test_fetch.py`; integration `test_fetch_*` |
 | F3 | Tell the user the table's size **before** reading any data. | `test_size_is_reported_before_data_is_read` |
-| F4 | Return exactly the table's logical content: only the columns Unity Catalog declares, and for `apply_changes` tables without deleted or expectation-failing rows. | `test_fetch_writes_the_logical_table`; integration `test_fetch_returns_exactly_the_declared_columns` |
+| F4 | Return exactly the table's logical content: only the columns Unity Catalog declares, and for `apply_changes` tables the rows its reconciliation query defines; a query beyond the known row filters is refused, never approximated. | `test_fetch_writes_the_logical_table`, `test_only_the_recorded_filters_are_applied`, `test_a_reconciliation_query_beyond_known_filters_is_refused`; integration `test_fetch_returns_exactly_the_declared_columns` |
 | F5 | Sign in through the workspace's SSO in the browser, once per machine; no shared secrets. | `test_login_*`; verified manually |
-| F6 | Fail with a specific, catchable error that says what to do: `NotSignedIn`, `AccessDenied`, `NotFound`, `UnsupportedTable` (all subclasses of `Error`). | `test_databricks_failures_*`, `test_fetch.py` |
-| F7 | A failed or interrupted fetch leaves no partial file. | `test_size_is_reported_before_data_is_read` |
+| F6 | Fail with a specific, catchable error that says what to do: `NotSignedIn`, `AccessDenied`, `NotFound`, `UnsupportedTable`, all subclasses of `Error`; no Databricks, DuckDB or sign-in failure escapes untranslated. | `test_databricks_failures_*`, `test_any_other_databricks_failure_is_a_package_error`, `test_a_bad_slice_is_a_package_error`, `test_storage_and_extension_failures_are_package_errors`, `test_failed_login_keeps_the_previous_workspace` |
+| F7 | A failed or interrupted fetch leaves no partial file. | `test_a_failed_fetch_leaves_no_partial_file` |
 
 ## Non-functional requirements
 
