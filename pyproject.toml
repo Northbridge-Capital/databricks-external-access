@@ -47,6 +47,7 @@ dev = [
   "mypy>=1.19",
   "pytest-xdist>=3.8",
   "pyarrow-stubs>=20.0.0.20260819",
+  "filelock>=3.13",
 ]
 docs = [
     "myst-parser>=5.2.0",

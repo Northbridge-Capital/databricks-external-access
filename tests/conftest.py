@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import NoReturn
 
+import duckdb
 import pyarrow as pa
 import pytest
 from databricks.sdk.service.catalog import (
@@ -18,6 +19,7 @@ from databricks.sdk.service.catalog import (
     TableType,
 )
 from deltalake import write_deltalake
+from filelock import FileLock
 
 from databricks_external_access import _workspace
 
@@ -55,6 +57,14 @@ def table_info(
         columns=[ColumnInfo(name=c, type_text="string", comment=f"{c} comment") for c in columns],
         properties=properties,
     )
+
+
+# Parallel workers share DuckDB's extension cache; installing at once races on Windows.
+@pytest.fixture(scope="session", autouse=True)
+def _duckdb_extensions(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Install DuckDB's extensions once, before any test needs them."""
+    with FileLock(tmp_path_factory.getbasetemp().parent / "duckdb-extensions.lock"):
+        duckdb.connect().execute("INSTALL delta; INSTALL httpfs")
 
 
 @pytest.fixture
