@@ -7,6 +7,23 @@ version).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** a failure while reading (a `columns` or `where` DuckDB cannot use, storage refusing
+  the read, an extension that cannot be downloaded) raises this package's `Error` or
+  `AccessDenied` instead of a raw `duckdb.Error`, and a failed sign-in raises `NotSignedIn`;
+  any other Databricks failure raises `Error`. Catch `databricks_external_access.Error`.
+
+### Fixed
+
+- `fetch` reads an `apply_changes` table's reconciliation query instead of assuming its filters:
+  it applies exactly the row filters the table records, and raises `UnsupportedTable` for a query
+  it cannot apply faithfully, or for filter columns without the query, rather than return rows
+  the table hides.
+- A value Databricks does not return (a name, a column type, the metastore region) raises
+  `Error` instead of becoming the text `"None"`; fetching no columns raises `Error` instead of
+  invalid SQL.
+
 ## [0.1.4] - 2026-11-28
 
 No code changes.

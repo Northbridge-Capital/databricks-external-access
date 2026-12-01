@@ -10,6 +10,7 @@ from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk import errors as sdk
+from databricks.sdk.errors.base import DatabricksError
 from databricks.sdk.service.catalog import TableInfo
 
 from .errors import AccessDenied, Error, NotFound, NotSignedIn
@@ -35,11 +36,13 @@ def login(host: str) -> None:
 
     Raises
     ------
+    NotSignedIn
+        Signing in failed.
     Error
         The URL does not use ``https://``.
     """
     host = _normalize(host)
-    WorkspaceClient(host=host, auth_type="external-browser")
+    _sign_in(host)
     path = Path(SAVED_HOST).expanduser()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(host + "\n")
@@ -74,7 +77,28 @@ def _normalize(host: str) -> str:
 @cache
 def client() -> WorkspaceClient:
     """Return the cached SDK client, signing in through the browser the first time."""
-    return WorkspaceClient(host=_host(), auth_type="external-browser")
+    return _sign_in(_host())
+
+
+# The SDK reports a sign-in it cannot complete (no browser, a refused login) as a ValueError.
+def _sign_in(host: str) -> WorkspaceClient:
+    """Return a client signed in to ``host`` through the browser."""
+    try:
+        return WorkspaceClient(host=host, auth_type="external-browser")
+    except (ValueError, DatabricksError) as e:
+        raise NotSignedIn(f"Signing in to {host} failed: {_message(e)}") from e
+
+
+def required(value: str | None, what: str) -> str:
+    """Return a value Databricks must have sent, or fail naming what is missing."""
+    if not value:
+        raise Error(f"Databricks returned no {what}; retry, and report it if it persists.")
+    return value
+
+
+def table_kind(info: TableInfo) -> str:
+    """Return a table's kind as Unity Catalog names it, for example ``STREAMING_TABLE``."""
+    return info.table_type.value if info.table_type else "UNKNOWN"
 
 
 def table_info(name: str) -> TableInfo:
@@ -105,6 +129,8 @@ def explain(action: str) -> Generator[None]:
             f"Not found while {action}: {_message(e)} Unity Catalog also reports objects "
             "you cannot see as missing."
         ) from e
+    except DatabricksError as e:
+        raise Error(f"Databricks failed while {action}: {_message(e)}") from e
 
 
 def _message(error: Exception) -> str:

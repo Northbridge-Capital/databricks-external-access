@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from databricks.sdk.service.catalog import TableInfo
 
 from . import _workspace
-from ._workspace import explain, table_info
+from ._workspace import explain, required, table_info, table_kind
 from .errors import Error
 
 # Databricks-managed catalogs that `overview()` skips unless asked for by name.
@@ -92,7 +92,8 @@ def catalogs() -> list[Entry]:
         No workspace is configured.
     """
     with explain("listing catalogs"):
-        return [Entry(str(c.name), c.comment) for c in _workspace.client().catalogs.list()]
+        found = _workspace.client().catalogs.list()
+        return [Entry(required(c.name, "catalog name"), c.comment) for c in found]
 
 
 def schemas(catalog: str) -> list[Entry]:
@@ -120,7 +121,7 @@ def schemas(catalog: str) -> list[Entry]:
     """
     with explain(f"listing schemas in {catalog}"):
         found = _workspace.client().schemas.list(catalog)
-        return [Entry(str(s.full_name), s.comment) for s in found]
+        return [Entry(required(s.full_name, f"schema name in {catalog}"), s.comment) for s in found]
 
 
 def tables(schema: str) -> list[Table]:
@@ -232,6 +233,13 @@ def describe(name: str) -> Table:
 
 def _to_table(info: TableInfo) -> Table:
     """Convert Unity Catalog table info to a ``Table``."""
-    columns = tuple(Column(str(c.name), str(c.type_text), c.comment) for c in info.columns or [])
-    kind = info.table_type.value if info.table_type else "UNKNOWN"
-    return Table(str(info.full_name), kind, info.comment, columns)
+    name = required(info.full_name, "table name")
+    columns = tuple(
+        Column(
+            required(c.name, f"column name in {name}"),
+            required(c.type_text, f"column type in {name}"),
+            c.comment,
+        )
+        for c in info.columns or []
+    )
+    return Table(name, table_kind(info), info.comment, columns)

@@ -10,9 +10,11 @@ from __future__ import annotations
 # `_workspace` is this package's private module; it is called as an attribute so tests can patch it.
 # pyright: reportPrivateUsage=false
 import os
+import re
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 import duckdb
@@ -26,8 +28,8 @@ from databricks.sdk.service.catalog import (
 )
 
 from . import _workspace
-from ._workspace import explain, table_info
-from .errors import UnsupportedTable
+from ._workspace import explain, required, table_info, table_kind
+from .errors import AccessDenied, Error, UnsupportedTable
 
 # Unity Catalog can vend credentials only for these; views, foreign and shared
 # (DELTASHARING) tables have no storage path to read. Pipeline tables report no format.
@@ -39,13 +41,21 @@ _READABLE_KINDS = {
 }
 _READABLE_FORMATS = {DataSourceFormat.DELTA, None}
 
-# Tables written by pipeline `apply_changes` keep bookkeeping columns in storage; the logical
-# table hides them and drops deleted and expectation-failing rows. Unity Catalog records this
-# as the table's `spark.internal.streaming_table.reconciliation_query`; these are its filters.
-_BOOKKEEPING_FILTERS = {
-    "__DeleteVersion": "__DeleteVersion IS NULL",
-    "__MEETS_DROP_EXPECTATIONS": "(__MEETS_DROP_EXPECTATIONS IS NULL OR __MEETS_DROP_EXPECTATIONS)",
+# An `apply_changes` table keeps bookkeeping columns in storage; this property defines its rows.
+_RECONCILIATION = "spark.internal.streaming_table.reconciliation_query"
+# The row filters fetch knows how to apply, by normalised predicate; anything else is refused.
+_KNOWN_FILTERS = {
+    "__deleteversion is null": "__DeleteVersion IS NULL",
+    "__meets_drop_expectations is null or __meets_drop_expectations": (
+        "(__MEETS_DROP_EXPECTATIONS IS NULL OR __MEETS_DROP_EXPECTATIONS)"
+    ),
 }
+# The columns those filters read; stored without the property, they leave the rows unknown.
+_FILTER_COLUMNS = {
+    column for known in _KNOWN_FILTERS.values() for column in re.findall(r"__\w+", known)
+}
+# A reconciliation query using any of these is more than row filters, so it is refused.
+_UNSUPPORTED_CLAUSES = ("join", "group by", "having", "qualify", "union", "order by", "over")
 
 
 def fetch(
@@ -91,34 +101,40 @@ def fetch(
     NotSignedIn
         Databricks rejected your sign-in.
     Error
-        No workspace is configured.
+        ``columns`` or ``where`` is invalid, reading failed, or no workspace is configured.
     """
     info = table_info(name)
-    _require_readable(info)
-    url, aws = _credentials(info)
-    full_name = str(info.full_name)
-    with _connect(url, aws, _region(full_name)) as con:
+    full_name = required(info.full_name, f"full name for {name}")
+    _require_readable(info, full_name)
+    keep = list(columns) if columns is not None else _declared(info, full_name)
+    if not keep:
+        raise Error(f"No columns to fetch from {full_name}: pass at least one in columns=.")
+    url, aws = _credentials(info, full_name)
+    with _reading(full_name), _connect(url, aws, _region(full_name)) as con:
         _announce_size(con, full_name, url)
-        keep = columns if columns is not None else [str(c.name) for c in info.columns or []]
-        query = _select(con, url, keep, where, limit)
-        return _write(con, query, url, Path(dest) / f"{full_name}.parquet")
+        query, parameters = _select(con, info, full_name, url, keep, where, limit)
+        return _write(con, query, parameters, Path(dest) / f"{full_name}.parquet")
 
 
-def _require_readable(info: TableInfo) -> None:
+def _declared(info: TableInfo, full_name: str) -> list[str]:
+    """Return the names of the columns Unity Catalog declares for a table."""
+    return [required(c.name, f"column name in {full_name}") for c in info.columns or []]
+
+
+def _require_readable(info: TableInfo, full_name: str) -> None:
     """Raise ``UnsupportedTable`` unless the table's kind and format can be read."""
     if info.table_type not in _READABLE_KINDS or info.data_source_format not in _READABLE_FORMATS:
-        kind = info.table_type.value if info.table_type else "unknown"
-        fmt = info.data_source_format.value if info.data_source_format else "none"
+        fmt = info.data_source_format.value if info.data_source_format else "no"
         raise UnsupportedTable(
-            f"{info.full_name} cannot be fetched: it is a {kind} table in {fmt} format, and only "
-            "Delta tables, streaming tables and materialized views can be read from outside "
-            "Databricks."
+            f"{full_name} cannot be fetched: it is a {table_kind(info)} table in {fmt} format, "
+            "and only Delta tables, streaming tables and materialized views can be read from "
+            "outside Databricks."
         )
 
 
-def _credentials(info: TableInfo) -> tuple[str, AwsCredentials]:
+def _credentials(info: TableInfo, full_name: str) -> tuple[str, AwsCredentials]:
     """Return the table's storage path and short-lived read credentials."""
-    with explain(f"requesting read credentials for {info.full_name}"):
+    with explain(f"requesting read credentials for {full_name}"):
         try:
             api = _workspace.client().temporary_table_credentials
             vended = api.generate_temporary_table_credentials(
@@ -126,13 +142,13 @@ def _credentials(info: TableInfo) -> tuple[str, AwsCredentials]:
             )
         except BadRequest as e:
             raise UnsupportedTable(
-                f"{info.full_name} cannot be read from outside Databricks: {e} For pipeline "
+                f"{full_name} cannot be read from outside Databricks: {e} For pipeline "
                 "tables, the owning pipeline must set pipelines.externalMetadata.enabled=true "
                 "and run an update."
             ) from e
     if vended.aws_temp_credentials is None or vended.url is None:
         raise UnsupportedTable(
-            f"Databricks returned no AWS read credentials for {info.full_name}; only AWS "
+            f"Databricks returned no AWS read credentials for {full_name}; only AWS "
             "workspaces are supported."
         )
     return vended.url, vended.aws_temp_credentials
@@ -141,7 +157,8 @@ def _credentials(info: TableInfo) -> tuple[str, AwsCredentials]:
 def _region(full_name: str) -> str:
     """Return the metastore's AWS region."""
     with explain(f"reading the metastore region for {full_name}"):
-        return str(_workspace.client().metastores.summary().region)
+        region = _workspace.client().metastores.summary().region
+    return required(region, f"metastore region for {full_name}")
 
 
 def _connect(url: str, aws: AwsCredentials, region: str) -> duckdb.DuckDBPyConnection:
@@ -172,15 +189,18 @@ def _announce_size(con: duckdb.DuckDBPyConnection, full_name: str, url: str) -> 
 
 def _select(
     con: duckdb.DuckDBPyConnection,
+    info: TableInfo,
+    full_name: str,
     url: str,
     columns: Sequence[str],
     where: str | None,
     limit: int | None,
-) -> str:
-    """Build the query for the logical table, then apply the slice."""
+) -> tuple[str, list[str]]:
+    """Return the query for the logical table with the slice applied, and its parameters."""
     rows = con.execute("DESCRIBE SELECT * FROM delta_scan(?)", [url]).fetchall()
-    physical = {row[0] for row in rows}
-    predicates = [f for col, f in _BOOKKEEPING_FILTERS.items() if col in physical]
+    declared = {c.name for c in info.columns or []}
+    hidden = sorted(str(row[0]) for row in rows if str(row[0]) not in declared)
+    predicates = _logical_filters(info, full_name, hidden)
     if where:
         predicates.append(f"({where})")
     query = f"SELECT {', '.join(_quote(c) for c in columns)} FROM delta_scan(?)"  # noqa: S608 -- runs locally with the caller's own credentials; see fetch()'s where= docstring
@@ -188,16 +208,96 @@ def _select(
         query += f" WHERE {' AND '.join(predicates)}"
     if limit is not None:
         query += f" LIMIT {int(limit)}"
-    return query
+    return query, [url]
 
 
-def _write(con: duckdb.DuckDBPyConnection, query: str, url: str, target: Path) -> Path:
+def _logical_filters(info: TableInfo, full_name: str, hidden: list[str]) -> list[str]:
+    """Return the row filters that turn the stored rows into the logical table."""
+    query = (info.properties or {}).get(_RECONCILIATION)
+    if query is None:
+        if bookkeeping := [column for column in hidden if column in _FILTER_COLUMNS]:
+            raise UnsupportedTable(
+                f"{full_name} stores bookkeeping columns ({', '.join(bookkeeping)}) but Unity "
+                f"Catalog records no {_RECONCILIATION}, so its logical rows are unknown."
+            )
+        return []
+    text = " ".join(query.replace("`", "").split())
+    words = f" {text.lower()} "
+    clauses = [clause for clause in _UNSUPPORTED_CLAUSES if f" {clause} " in words]
+    parts = re.split(r"\swhere\s", text, flags=re.IGNORECASE)
+    selects = len(re.findall(r"\bselect\b", words))
+    if clauses or selects != 1 or len(parts) > 2:
+        raise _unknown_reconciliation(full_name, query)
+    filters: list[str] = []
+    for predicate in _conjuncts(parts[1]) if len(parts) == 2 else []:
+        known = _KNOWN_FILTERS.get(_normalise(predicate))
+        if known is None:
+            raise _unknown_reconciliation(full_name, query)
+        filters.append(known)
+    return filters
+
+
+def _unknown_reconciliation(full_name: str, query: str) -> UnsupportedTable:
+    """Return the error for a reconciliation query that is more than the known row filters."""
+    return UnsupportedTable(
+        f"{full_name} defines its rows with a {_RECONCILIATION} that fetch cannot apply "
+        f"faithfully, so it refuses rather than return the wrong rows: {query}"
+    )
+
+
+def _conjuncts(condition: str) -> list[str]:
+    """Split a condition on its top-level ``AND``s."""
+    parts: list[str] = []
+    depth = start = 0
+    for match in re.finditer(r"\(|\)|\sand\s", condition, flags=re.IGNORECASE):
+        part = match.group().strip().lower()
+        if part == "(":
+            depth += 1
+        elif part == ")":
+            depth -= 1
+        elif depth == 0:
+            parts.append(condition[start : match.start()])
+            start = match.end()
+    return [*parts, condition[start:]]
+
+
+def _normalise(predicate: str) -> str:
+    """Return a predicate without outer parentheses, table qualifiers, case or extra spaces."""
+    text = " ".join(predicate.split()).lower()
+    while text.startswith("(") and text.endswith(")") and _conjuncts(text[1:-1]) == [text[1:-1]]:
+        text = text[1:-1].strip()
+    return re.sub(r"\b\w+\.(?=__)", "", text)
+
+
+# DuckDB raises its own errors; each becomes one of this package's, with what to do about it.
+@contextmanager
+def _reading(full_name: str) -> Generator[None]:
+    """Translate DuckDB's failures while reading a table into this package's errors."""
+    try:
+        yield
+    except (duckdb.BinderException, duckdb.ParserException, duckdb.CatalogException) as e:
+        raise Error(f"Cannot read {full_name} with these columns or this where=: {e}") from e
+    except (duckdb.HTTPException, duckdb.PermissionException) as e:
+        raise AccessDenied(
+            f"Storage refused reading {full_name}: {e} Read credentials expire after at most "
+            "an hour; fetch a smaller slice, or retry."
+        ) from e
+    except duckdb.Error as e:
+        raise Error(
+            f"Reading {full_name} failed: {e} DuckDB downloads its delta and httpfs extensions "
+            "on first use, which needs internet access."
+        ) from e
+
+
+def _write(con: duckdb.DuckDBPyConnection, query: str, parameters: list[str], target: Path) -> Path:
     """Run ``query`` into ``target`` through a temporary file, so a failure leaves nothing."""
     target.parent.mkdir(parents=True, exist_ok=True)
     handle, partial = tempfile.mkstemp(dir=target.parent, prefix=f"{target.name}.", suffix=".part")
     os.close(handle)
     try:
-        con.execute(f"COPY ({query}) TO ? (FORMAT parquet, COMPRESSION zstd)", [url, partial])
+        con.execute(
+            f"COPY ({query}) TO ? (FORMAT parquet, COMPRESSION zstd)", [*parameters, partial]
+        )
         Path(partial).replace(target)
     finally:
         Path(partial).unlink(missing_ok=True)

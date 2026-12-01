@@ -61,11 +61,12 @@ The goal was the fewest dependencies and the least code.
   logical table hides: streaming tables written by `apply_changes` keep `__DeleteVersion`,
   `__MEETS_DROP_EXPECTATIONS` and others, and some materialized views keep helper columns such as
   `__DECOMP_GENERATED_count_0`. `fetch` returns only the columns Unity Catalog declares. For
-  `apply_changes` tables Unity Catalog also defines the logical table by dropping deleted and
-  expectation-failing rows (its `spark.internal.streaming_table.reconciliation_query`
-  property); `fetch` applies those two row filters when it sees the columns. This relies on an
-  internal Databricks convention, which is why the integration test compares the fetched columns
-  with the declared ones.
+  `apply_changes` tables Unity Catalog defines the logical rows in the table's
+  `spark.internal.streaming_table.reconciliation_query` property; `fetch` reads it and applies
+  its row filters when they are the ones it knows (dropping deleted and expectation-failing
+  rows), and raises `UnsupportedTable`, quoting the query, for anything more or for filter
+  columns without the property. This relies on an internal Databricks convention, which is why
+  the integration test compares the fetched columns with the declared ones.
 - **Read credentials expire after at most an hour.** A transfer that outlives them fails with an
   S3 access error; fetch a smaller slice.
 - **The size shown is the whole table**, an upper bound for a slice.

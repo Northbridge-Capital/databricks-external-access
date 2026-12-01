@@ -82,11 +82,11 @@ to do:
 
 | Error | Raised when |
 |---|---|
-| `NotSignedIn` | Databricks rejects your sign-in; delete the token cache and retry |
-| `AccessDenied` | you lack `SELECT` or `EXTERNAL USE SCHEMA` |
-| `UnsupportedTable` | views, shared (Delta Sharing), foreign and non-Delta tables, non-AWS workspaces, and pipeline tables whose pipeline has not enabled `pipelines.externalMetadata.enabled` |
+| `NotSignedIn` | signing in fails, or Databricks rejects your sign-in; delete the token cache and retry |
+| `AccessDenied` | you lack `SELECT` or `EXTERNAL USE SCHEMA`, or storage refuses the read (credentials expire after at most an hour) |
+| `UnsupportedTable` | views, shared (Delta Sharing), foreign and non-Delta tables, non-AWS workspaces, pipeline tables whose pipeline has not enabled `pipelines.externalMetadata.enabled`, and pipeline tables whose rows are defined by more than the filters `fetch` knows |
 | `NotFound` | the table does not exist, or you cannot see it |
-| `Error` | anything else actionable, such as no workspace configured or an `http://` URL |
+| `Error` | anything else actionable, such as no workspace configured, an `http://` URL, a `columns` or `where` DuckDB cannot use, or a value Databricks did not return |
 
 ## More
 

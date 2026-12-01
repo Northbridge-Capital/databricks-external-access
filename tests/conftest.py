@@ -19,6 +19,12 @@ from deltalake import write_deltalake
 from databricks_external_access import _workspace
 
 SECRET = "super-secret-value"  # must never appear in output or errors
+RECONCILIATION = "spark.internal.streaming_table.reconciliation_query"
+# What Unity Catalog records for an `apply_changes` table: its two row filters.
+APPLY_CHANGES = {
+    RECONCILIATION: "SELECT ticker, price FROM __materialization_prices WHERE "
+    "__DeleteVersion IS NULL AND (__MEETS_DROP_EXPECTATIONS IS NULL OR __MEETS_DROP_EXPECTATIONS)"
+}
 
 
 def raises(error: Exception):
@@ -33,6 +39,7 @@ def table_info(
     kind: TableType = TableType.STREAMING_TABLE,
     fmt: DataSourceFormat | None = None,
     columns: tuple[str, ...] = ("ticker", "price"),
+    properties: dict[str, str] | None = None,
 ) -> TableInfo:
     return TableInfo(
         full_name=name,
@@ -41,6 +48,7 @@ def table_info(
         data_source_format=fmt,
         comment=f"{name} comment",
         columns=[ColumnInfo(name=c, type_text="string", comment=f"{c} comment") for c in columns],
+        properties=properties,
     )
 
 
