@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 
 from databricks.sdk.service.catalog import TableInfo
+from pydantic import Field
 
+from ._model import FrozenModel
 from ._workspace import client, explain, required, table_info, table_kind
 from .errors import Error
 
@@ -15,61 +16,28 @@ _MANAGED = {"system", "samples"}
 _COMMENT_WIDTH = 70
 
 
-@dataclass(frozen=True)
-class Entry:
-    """A catalog or schema, named by its full dotted name.
+class Entry(FrozenModel):
+    """A catalog or schema, named by its full dotted name."""
 
-    Attributes
-    ----------
-    name
-        Full dotted name, for example ``dev`` or ``dev.silver``.
-    comment
-        Description, if any.
-    """
-
-    name: str
-    comment: str | None
+    name: str = Field(description="Full dotted name, for example ``dev`` or ``dev.silver``.")
+    comment: str | None = Field(description="Description, if any.")
 
 
-@dataclass(frozen=True)
-class Column:
-    """A table column.
+class Column(FrozenModel):
+    """A table column."""
 
-    Attributes
-    ----------
-    name
-        Column name.
-    type
-        Data type as Unity Catalog reports it, for example ``string``.
-    comment
-        Description, if any.
-    """
-
-    name: str
-    type: str
-    comment: str | None
+    name: str = Field(description="Column name.")
+    type: str = Field(description="Data type as Unity Catalog reports it, for example ``string``.")
+    comment: str | None = Field(description="Description, if any.")
 
 
-@dataclass(frozen=True)
-class Table:
-    """A table and its columns.
+class Table(FrozenModel):
+    """A table and its columns."""
 
-    Attributes
-    ----------
-    name
-        Full table name, for example ``dev.silver.options``.
-    kind
-        Table kind, for example ``MANAGED`` or ``STREAMING_TABLE``.
-    comment
-        Description, if any.
-    columns
-        The table's columns, in order.
-    """
-
-    name: str
-    kind: str
-    comment: str | None
-    columns: tuple[Column, ...]
+    name: str = Field(description="Full table name, for example ``dev.silver.options``.")
+    kind: str = Field(description="Table kind, for example ``MANAGED`` or ``STREAMING_TABLE``.")
+    comment: str | None = Field(description="Description, if any.")
+    columns: tuple[Column, ...] = Field(description="The table's columns, in order.")
 
 
 def catalogs() -> list[Entry]:
@@ -90,7 +58,7 @@ def catalogs() -> list[Entry]:
     """
     with explain("listing catalogs"):
         found = client().catalogs.list()
-        return [Entry(required(c.name, "catalog name"), c.comment) for c in found]
+        return [Entry(name=required(c.name, "catalog name"), comment=c.comment) for c in found]
 
 
 def schemas(catalog: str) -> list[Entry]:
@@ -118,7 +86,10 @@ def schemas(catalog: str) -> list[Entry]:
     """
     with explain(f"listing schemas in {catalog}"):
         found = client().schemas.list(catalog)
-        return [Entry(required(s.full_name, f"schema name in {catalog}"), s.comment) for s in found]
+        return [
+            Entry(name=required(s.full_name, f"schema name in {catalog}"), comment=s.comment)
+            for s in found
+        ]
 
 
 def tables(schema: str) -> list[Table]:
@@ -159,9 +130,8 @@ def overview(catalog: str | None = None) -> None:
     Parameters
     ----------
     catalog
-        Catalog to show, including its ``information_schema``. Default: every catalog you can
-        see except the Databricks-managed ``system`` and ``samples``, and without any
-        ``information_schema``.
+        Catalog to show, including its ``information_schema``. Default: every catalog except
+        ``system`` and ``samples``, without ``information_schema``.
 
     Raises
     ------
@@ -234,10 +204,10 @@ def _to_table(info: TableInfo) -> Table:
     name = required(info.full_name, "table name")
     columns = tuple(
         Column(
-            required(c.name, f"column name in {name}"),
-            required(c.type_text, f"column type in {name}"),
-            c.comment,
+            name=required(c.name, f"column name in {name}"),
+            type=required(c.type_text, f"column type in {name}"),
+            comment=c.comment,
         )
         for c in info.columns or []
     )
-    return Table(name, table_kind(info), info.comment, columns)
+    return Table(name=name, kind=table_kind(info), comment=info.comment, columns=columns)

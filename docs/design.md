@@ -22,7 +22,8 @@ login()/client()  ->  browse (SDK)  ->  describe(name)  ->  fetch(name, ...)
 | Module | Responsibility |
 |---|---|
 | `_workspace.py` | Workspace URL (`login`, `DATABRICKS_HOST`), the signed-in SDK client, error translation. The only place that knows how authentication works. |
-| `browse.py` | `catalogs`, `schemas`, `tables`, `describe`, `overview` and their dataclasses. |
+| `browse.py` | `catalogs`, `schemas`, `tables`, `describe`, `overview` and the models they return. |
+| `_model.py` | `FrozenModel`, the immutable base of those models. |
 | `fetch.py` | `fetch` and its steps: checking the table, vended credentials, the DuckDB connection, the logical rows, writing the file. The only module that knows about the read engine and the cloud. |
 | `errors.py` | The public exception hierarchy. |
 

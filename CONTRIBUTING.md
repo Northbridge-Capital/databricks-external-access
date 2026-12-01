@@ -9,8 +9,8 @@ Requires [uv](https://docs.astral.sh/uv/) and [just](https://github.com/casey/ju
 
 ```bash
 just sync   # install dependencies
-just lint   # ruff, ruff format, basedpyright
-just test   # pytest with coverage
+just lint   # ruff, ruff format, mypy (strict)
+just test   # pytest in parallel, with the coverage gate
 ```
 
 CI runs the same checks on every pull request (the aggregate `ci-required` job passes only when all
@@ -36,109 +36,85 @@ tables.
 
 ## Design rules
 
-- **Lean.** The package has two runtime dependencies (`databricks-sdk`, `duckdb`); adding a
-  third needs a strong case. Delete rather than deprecate, and no options kept "just in case".
-- **One source of truth.** No logic or constant maintained in two places.
-- **Docs move with the code.** README, docstrings, comments and `CHANGELOG.md` (under
-  `[Unreleased]`) must be correct in the same pull request.
+Every change, a feature as much as a refactor, meets these five requirements:
+
+1. **Root cause.** Ask what makes the problem exist, then restructure it. Never wrap, shim or
+   layer an abstraction around a symptom.
+2. **Lean.** Delete, don't deprecate. No backwards-compatibility branches, dead code, or
+   options kept "just in case"; an option that only ever takes one value becomes a constant.
+3. **Single source of truth.** No logic or constant lives in two places; consumers derive. If two
+   artifacts must agree, derive one from the other, or add a test that checks they match.
+4. **Reuse without speculation.** Factor out logic used more than once. Don't extract
+   single-use code, and don't add extension points nothing uses yet.
+5. **Docs move with the code.** Docstrings, the README, `docs/` and `CHANGELOG.md` (under
+   `[Unreleased]`) are correct in the same pull request; a deliberate trade-off is recorded
+   where it is made.
+
+**Code style**
+
+- **Native first:** use the standard library or a dependency already in use before writing it.
+- **Simple, but production-like:** no async or threads without a measured need. Validate what
+  external systems return, fail loudly, and never let a partial result pass as complete.
+- **Pydantic for data, never dataclasses:** value objects subclass `FrozenModel` (frozen,
+  unknown fields rejected). Plain classes hold behaviour only.
+- **Precise types:** `mypy --strict` on everything. `Any` only for genuinely dynamic values,
+  `object` for values passed through, `Literal` aliases declared once, and `cast` as a last
+  resort: narrow the type at its source instead.
+- **One name per concept** across modules, files and commands; no `utils.py`.
+
+**This package's own rules**
+
 - **Never print or log credentials.**
+- **Three runtime dependencies:** `databricks-sdk`, `duckdb` and `pydantic`; a fourth needs a
+  strong case.
 
-## Docstrings
+**Testing:** a behaviour change comes with a test that pins it, in the same commit. Test your
+code, not its dependencies. Run what you touched locally (`just lint`, the tests for that area);
+`just test` runs the whole suite in parallel with the coverage gate, as CI does.
 
-All docstrings in `src/` use the NumPy style. Tests are exempt.
+## Docstrings and comments
 
-**Public and private.** A name is *public* if the package exports it in `__all__`; everything
-else is *private*: names with a `_` prefix, and anything inside a private (`_`-prefixed) module.
+NumPy style, with no types: the signature's annotations are the single source of truth. ruff's
+`D` rules (numpy convention) check the section format, and `tests/test_docstrings.py` (an AST
+check, no extra dependency) checks the rest, for the package and the tests.
 
-**Private functions and classes** get a one-line docstring in imperative mood, ending with a
-period, within 100 characters, and no sections. Anything that does not fit on one line (a
-rationale, a constraint) goes in a comment above the definition.
+**Public and private.** A name is private when it starts with `_`, lives in a `_`-prefixed
+module (`_workspace`, `_model`), is nested in a function, or belongs to a private class. Names
+re-exported in `databricks_external_access.__all__` are public wherever they are defined. Dunder methods have no docstring; a constructor's parameters go in the class's
+`Parameters` section.
+
+**Private functions and classes** get one line: imperative mood for a function, a noun phrase
+for a class, ending with a period, at most 100 characters, with no sections. Something obscure
+that does not fit gets a one-line comment above the definition; everything else is left out.
 
 ```python
+# Identifiers come from a job parameter, so each part is quoted, never interpolated.
 def _quote(identifier: str) -> str:
     """Quote an identifier for use in a query."""
 ```
 
-**Public functions** get a summary line, an optional short description, then these sections in
-this order, each omitted when it does not apply:
+**Public functions** get a summary, an optional description of at most 3 lines, then, in this
+order and only when they apply:
 
-- **Parameters**: one entry per parameter, in signature order: the name, then an indented
-  description. State the default when it is not obvious.
-- **Returns**: a prose description of the value. Omitted when the function returns `None`.
-  A generator function, including a `@contextmanager`, documents **Yields** instead.
-- **Raises**: one entry per exception the function documents, as a package error or a built-in
-  exception class name, then when it is raised.
+- **Parameters:** each parameter in signature order (`self`/`cls` excluded): the bare name, then
+  an indented description of at most 2 lines. State the default when it is not obvious.
+- **Returns** (or **Yields** for a generator): prose of at most 2 lines, with no type line.
+- **Raises:** each exception class, then when it is raised.
 
-```python
-def load(path: Path, *, limit: int | None = None) -> list[str]:
-    """Read the lines of a text file.
+**Public classes** get a summary, an optional short description, then `Parameters` (only for a
+class with its own `__init__`), `Attributes`, `Methods` (each public method with a one-line
+description), and `Raises` last. On a pydantic model, `Attributes` holds only `ClassVar`s and
+properties: **every field, public or private, is described in `Field(description=...)`**, never
+in the docstring. A property's docstring is a one-line noun phrase.
 
-    Parameters
-    ----------
-    path
-        The file to read.
-    limit
-        Maximum number of lines. Default: all of them.
+**Modules** each have a docstring: a one-line summary, then at most 2 lines.
 
-    Returns
-    -------
-    The lines, without their line endings.
+**Comments** are one line, only for something obscure: a non-obvious constraint, a platform or
+data quirk, verified external behaviour, or why unusual code is necessary. A comment that
+restates the code is deleted, and a longer explanation is cut to its essential line, not moved.
+Tool directives (`# noqa`, `# type: ...`) do not count.
 
-    Raises
-    ------
-    FileNotFoundError
-        ``path`` does not exist.
-    """
-```
-
-**Public classes** get a summary line, an optional short description, then these sections, each
-omitted when empty (a bare exception has only its summary):
-
-- **Attributes**: one entry per field or attribute, then one per public property, in
-  definition order: the name, then an indented description. Dataclass and pydantic fields are
-  documented here, not inline. A property's own docstring is a one-line noun phrase ending
-  with a period, with no sections.
-- **Methods**: one entry per public method: the name, then an indented one-line description,
-  with no signature. Properties, private methods and dunders are left out. The names must
-  match the class's public methods, in definition order. Each listed method also has its own
-  docstring that follows the function rules above.
-
-```python
-class Account:
-    """A customer account.
-
-    Attributes
-    ----------
-    name
-        The customer's name.
-    balance
-        Current balance, in cents.
-    is_empty
-        Whether the balance is zero.
-
-    Methods
-    -------
-    deposit
-        Add money to the balance.
-    """
-```
-
-**Style.**
-
-- **No types in docstrings**: the annotation in the signature is the single source of truth.
-- Function summaries are imperative ("Read the lines..."); class summaries are noun phrases
-  ("A customer account..."). Every description ends with a period.
-- Inline code uses double backticks: ``name``.
-- Every module has a docstring: a one-line summary, optionally followed by a short paragraph.
-- A nested function, if one is ever added, gets a one-liner.
-
-**Enforcement.** CI runs `ruff`'s pydocstyle rules with the `numpy` convention (section
-formatting) and `tests/test_docstrings.py` (an AST check, no extra dependency). The test
-verifies that every function and class has a docstring, that private ones are one-liners, that
-public functions list exactly their parameters in order and have `Returns` (or `Yields`)
-exactly when they return (or yield) a value, that `Raises` names only package errors or
-built-in exceptions, and that public classes list exactly their fields and properties under
-`Attributes` and their public methods under `Methods`.
+**Tests** have a module docstring and follow the length limits, but not the section rules.
 
 ## Documentation
 

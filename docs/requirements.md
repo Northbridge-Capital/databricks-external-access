@@ -27,11 +27,11 @@ as Parquet, without Databricks compute and without shared secrets.
 |---|---|---|
 | N1 | Works on macOS, Linux and Windows; Python 3.11 and newer. | CI matrix (3 OSes × Python 3.11, 3.13) |
 | N2 | The declared dependency lower bounds work, not just the locked versions. | CI `test-lowest` |
-| N3 | Two runtime dependencies only: `databricks-sdk` and `duckdb`. A third needs a strong case. | Review (`pyproject.toml`) |
+| N3 | Three runtime dependencies only: `databricks-sdk`, `duckdb` and `pydantic`. A fourth needs a strong case. | Review (`pyproject.toml`) |
 | N4 | Never print or log credentials. | `test_fetch_writes_the_logical_table` |
 | N5 | The package builds, renders on PyPI and imports from a clean environment; it is typed. | CI `build` (`twine check --strict`) |
 | N6 | 95% or more test coverage; warnings in tests are errors. | CI `test`, `filterwarnings = error` |
-| N7 | Source passes strict type checking; workflows pass `actionlint` and `zizmor`; actions are pinned to commit SHAs; the tutorial notebook is committed without outputs; docstrings follow the NumPy convention in CONTRIBUTING.md. | CI `lint`, `tests/test_notebook.py`, `tests/test_docstrings.py` |
+| N7 | `mypy --strict` passes on the source and the tests; workflows pass `actionlint` and `zizmor`; actions are pinned to commit SHAs; the tutorial notebook is committed without outputs; docstrings, comments and pydantic fields follow the rules in CONTRIBUTING.md. | CI `lint`, `tests/test_notebook.py`, `tests/test_docstrings.py` |
 | N8 | The API reference is generated from the docstrings, builds without warnings, and lists every public name. | CI `docs`, `tests/test_api_reference.py` |
 
 ## Environment and constraints

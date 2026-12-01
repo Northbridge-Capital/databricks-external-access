@@ -32,7 +32,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run basedpyright
+      - run: uv run mypy
       # Workflows are code too: lint them and audit them for security problems.
       - run: uvx --from actionlint-py==1.7.12.25 actionlint
       - run: uvx zizmor@1.33.1 --no-progress --min-severity medium .github
@@ -58,7 +58,7 @@ jobs:
           python-version: ${{ matrix.python }}
 
       - run: uv sync --locked
-      - run: uv run pytest --cov --cov-fail-under=95
+      - run: uv run pytest -n 4 --cov --cov-fail-under=95
 
   # The lower bounds in pyproject.toml must actually work, not just the locked versions.
   test-lowest:
@@ -74,7 +74,7 @@ jobs:
           enable-cache: true
           python-version: "3.11"
 
-      - run: uv run --isolated --resolution lowest-direct --group dev pytest
+      - run: uv run --isolated --resolution lowest-direct --group dev pytest -n 4
 
   # The built package must be valid, render on PyPI, and import from a clean environment.
   build:

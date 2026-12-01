@@ -1,10 +1,13 @@
+"""Fakes shared by the tests: a Databricks client, table info and an apply_changes Delta table."""
+
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import NoReturn
 
+import duckdb
 import pyarrow as pa
 import pytest
 from databricks.sdk.service.catalog import (
@@ -16,6 +19,7 @@ from databricks.sdk.service.catalog import (
     TableType,
 )
 from deltalake import write_deltalake
+from filelock import FileLock
 
 from databricks_external_access import _workspace
 
@@ -28,8 +32,10 @@ APPLY_CHANGES = {
 }
 
 
-def raises(error: Exception):
-    def _raise(*_args: Any, **_kwargs: Any) -> Any:
+def raises(error: Exception) -> Callable[..., NoReturn]:
+    """Return a stand-in for an SDK call that fails with ``error``."""
+
+    def _raise(*_args: object, **_kwargs: object) -> NoReturn:
         raise error
 
     return _raise
@@ -51,6 +57,14 @@ def table_info(
         columns=[ColumnInfo(name=c, type_text="string", comment=f"{c} comment") for c in columns],
         properties=properties,
     )
+
+
+# Parallel workers share DuckDB's extension cache; installing at once races on Windows.
+@pytest.fixture(scope="session", autouse=True)
+def _duckdb_extensions(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Install DuckDB's extensions once, before any test needs them."""
+    with FileLock(tmp_path_factory.getbasetemp().parent / "duckdb-extensions.lock"):
+        duckdb.connect().execute("INSTALL delta; INSTALL httpfs")
 
 
 @pytest.fixture

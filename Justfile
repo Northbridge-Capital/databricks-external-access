@@ -12,11 +12,11 @@ sync:
 lint:
     uv run ruff check . --fix
     uv run ruff format .
-    uv run basedpyright
+    uv run mypy
 
 # Unit tests with coverage
 test:
-    uv run pytest --cov --cov-report=term-missing
+    uv run pytest -n 4 --cov --cov-report=term-missing --cov-fail-under=95
 
 # Serve the documentation with live reload
 docs:
