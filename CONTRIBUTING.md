@@ -33,6 +33,10 @@ tables.
 - [docs/requirements.md](docs/requirements.md): what the project must do and the conditions it
   works under. A change that alters a requirement updates it in the same pull request.
 - [docs/design.md](docs/design.md): how it works, the module map, decisions, and where to extend.
+- `tests/`: mirrors the package, one test module per source module
+  (`tests/test_fetch.py` tests `fetch.py`, `tests/test_workspace.py` tests `_workspace.py`).
+  Checks of the whole repository (docstrings, the API reference, the notebook, the integration
+  test against a real workspace) sit beside them; shared fakes are in `tests/conftest.py`.
 
 ## Design rules
 
