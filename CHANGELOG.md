@@ -7,13 +7,14 @@ version).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
 ### Changed
 
 - **Breaking:** a failure while reading (a `columns` or `where` DuckDB cannot use, storage refusing
   the read, an extension that cannot be downloaded) raises this package's `Error` or
   `AccessDenied` instead of a raw `duckdb.Error`, and a failed sign-in raises `NotSignedIn`;
   any other Databricks failure raises `Error`. Catch `databricks_external_access.Error`.
-
 - **Breaking:** `Entry`, `Column` and `Table` are frozen pydantic models instead of dataclasses:
   construct them with keyword arguments, and unknown fields are rejected. `pydantic` is now a
   runtime dependency.
