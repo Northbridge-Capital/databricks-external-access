@@ -1,13 +1,6 @@
-"""Reads real tables from your workspace.
+"""Reads real tables from your workspace; skipped without DATABRICKS_TEST_TABLES and a login.
 
-Set DATABRICKS_TEST_TABLES to a comma-separated list of `catalog.schema.table` and sign in
-once with `databricks_external_access.login(...)`; otherwise these tests skip themselves.
-
-Cover more than one kind if you can: a Lakeflow streaming table written by `apply_changes` and a
-Lakeflow materialized view. They use the Delta features `deletionVectors` and `v2Checkpoint`,
-keep internal columns in storage and have no storage location of their own, which is what
-client libraries most often get wrong, so they are what catches a regression in DuckDB, its
-Delta extension or the credentials API.
+Cover a Lakeflow streaming table written by ``apply_changes`` and a materialized view if you can.
 """
 
 from __future__ import annotations
@@ -30,12 +23,12 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_browse():
+def test_browse() -> None:
     assert dbx.catalogs()
 
 
 @pytest.mark.parametrize("table", TABLES)
-def test_fetch_returns_exactly_the_declared_columns(table: str, tmp_path: Path):
+def test_fetch_returns_exactly_the_declared_columns(table: str, tmp_path: Path) -> None:
     declared = [column.name for column in dbx.describe(table).columns]
 
     path = dbx.fetch(table, limit=100, dest=tmp_path)

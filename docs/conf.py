@@ -77,9 +77,7 @@ html_theme_options = {
     "show_prev_next": False,
 }
 
-# --- Types in the parameter lists -------------------------------------------------------------
-# The docstrings carry no types (the annotation is the single source of truth). This hook adds
-# them to the rendered NumPy sections from the annotations, so the lists read ``name : type``.
+# --- Fields and types: derived from the code, so the docstrings never restate them ----------
 
 
 def _annotations(obj):
@@ -144,6 +142,28 @@ def _add_types(app, what, name, obj, options, lines):
     lines[:] = result
 
 
+def _add_fields(app, what, name, obj, options, lines):
+    """List a pydantic model's fields under Attributes, from their ``Field`` descriptions."""
+    fields = getattr(obj, "model_fields", None) if what == "class" else None
+    if not fields:
+        return
+    # A model's own Attributes section (ClassVars, properties) gets the fields first.
+    listed = set(lines)
+    entries = [
+        line
+        for field, info in fields.items()
+        if field not in listed
+        for line in [field, *(f"    {text}" for text in (info.description or "").splitlines())]
+    ]
+    if "Attributes" in lines:
+        at = lines.index("Attributes") + 2
+        lines[at:at] = entries
+        return
+    at = next((i for i, line in enumerate(lines) if line == "Methods"), len(lines))
+    section = ["Attributes", "----------", *entries]
+    lines[at:at] = [*section, ""] if at < len(lines) else ["", *section]
+
+
 def _drop_object_base(app, name, obj, options, bases):
     """Hide the uninformative ``Bases: object`` line."""
     bases[:] = [base for base in bases if base is not object]
@@ -171,7 +191,8 @@ def _head_tags(app, pagename, templatename, context, doctree):
 
 
 def setup(app):
-    """Register the hooks; the type hook runs before numpydoc reads the sections."""
+    """Register the hooks: fields, then types, then numpydoc reads the sections."""
+    app.connect("autodoc-process-docstring", _add_fields, priority=390)
     app.connect("autodoc-process-docstring", _add_types, priority=400)
     app.connect("autodoc-process-bases", _drop_object_base)
     app.connect("autodoc-process-signature", _hide_model_signature)

@@ -14,6 +14,10 @@ version).
   `AccessDenied` instead of a raw `duckdb.Error`, and a failed sign-in raises `NotSignedIn`;
   any other Databricks failure raises `Error`. Catch `databricks_external_access.Error`.
 
+- **Breaking:** `Entry`, `Column` and `Table` are frozen pydantic models instead of dataclasses:
+  construct them with keyword arguments, and unknown fields are rejected. `pydantic` is now a
+  runtime dependency.
+
 ### Fixed
 
 - `fetch` reads an `apply_changes` table's reconciliation query instead of assuming its filters:

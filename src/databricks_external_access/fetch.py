@@ -1,8 +1,7 @@
 """Fetch a table (or a slice of it) to a local Parquet file, without Databricks compute.
 
-How it works: Unity Catalog vends short-lived read credentials plus the table's storage
-path (``temporary-table-credentials``); DuckDB's Delta extension reads that path directly and
-writes the result as Parquet, which every dataframe framework can load.
+Unity Catalog vends short-lived read credentials and the storage path; DuckDB's Delta extension
+reads it directly and writes Parquet.
 """
 
 from __future__ import annotations
@@ -28,8 +27,7 @@ from databricks.sdk.service.catalog import (
 from ._workspace import client, explain, required, table_info, table_kind
 from .errors import AccessDenied, Error, UnsupportedTable
 
-# Unity Catalog can vend credentials only for these; views, foreign and shared
-# (DELTASHARING) tables have no storage path to read. Pipeline tables report no format.
+# Only these have a storage path to read; a pipeline table reports no format.
 _READABLE_KINDS = {
     TableType.MANAGED,
     TableType.EXTERNAL,

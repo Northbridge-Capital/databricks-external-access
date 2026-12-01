@@ -12,7 +12,7 @@ from pathlib import Path
 NOTEBOOK = Path(__file__).parent.parent / "examples" / "tutorial.ipynb"
 
 
-def test_tutorial_notebook_has_no_outputs():
+def test_tutorial_notebook_has_no_outputs() -> None:
     cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
     code_cells = [cell for cell in cells if cell["cell_type"] == "code"]
 

@@ -1,3 +1,5 @@
+"""Fetching a table or a slice to Parquet: logical rows, slices, errors and partial files."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -14,7 +16,7 @@ import databricks_external_access as dc
 from databricks_external_access.fetch import _human
 
 
-def read(path: Path, sql: str = "SELECT * FROM {}") -> list[tuple]:
+def read(path: Path, sql: str = "SELECT * FROM {}") -> list[tuple[object, ...]]:
     return duckdb.connect().execute(sql.format(f"'{path.as_posix()}'")).fetchall()
 
 
@@ -23,7 +25,7 @@ def test_fetch_writes_the_logical_table(
     delta_table: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-):
+) -> None:
     serve(workspace, table_info(properties=APPLY_CHANGES), delta_table)
 
     path = dc.fetch("dev.silver.prices", dest=tmp_path / "out")
@@ -38,7 +40,7 @@ def test_fetch_writes_the_logical_table(
 
 def test_output_is_named_after_the_canonical_table_name(
     workspace: SimpleNamespace, delta_table: Path, tmp_path: Path
-):
+) -> None:
     serve(workspace, table_info(name="dev.silver.prices", properties=APPLY_CHANGES), delta_table)
 
     path = dc.fetch("`dev`.`silver`.`PRICES`", dest=tmp_path / "out")
@@ -46,7 +48,7 @@ def test_output_is_named_after_the_canonical_table_name(
     assert path.name == "dev.silver.prices.parquet"  # not the caller's spelling, never a path
 
 
-def test_fetch_slice(workspace: SimpleNamespace, delta_table: Path, tmp_path: Path):
+def test_fetch_slice(workspace: SimpleNamespace, delta_table: Path, tmp_path: Path) -> None:
     serve(workspace, table_info(properties=APPLY_CHANGES), delta_table)
 
     path = dc.fetch("dev.silver.prices", columns=["price"], where="ticker = 'DDD'", dest=tmp_path)
@@ -57,7 +59,7 @@ def test_fetch_slice(workspace: SimpleNamespace, delta_table: Path, tmp_path: Pa
 
 def test_table_without_bookkeeping_columns_is_read_whole(
     workspace: SimpleNamespace, tmp_path: Path
-):
+) -> None:
     import pyarrow as pa
 
     storage = tmp_path / "plain"
@@ -71,7 +73,7 @@ def test_table_without_bookkeeping_columns_is_read_whole(
 
 def test_empty_table(
     workspace: SimpleNamespace, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-):
+) -> None:
     import pyarrow as pa
 
     storage = tmp_path / "empty"
@@ -91,7 +93,7 @@ def test_size_is_reported_before_data_is_read(
     delta_table: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-):
+) -> None:
     serve(workspace, table_info(properties=APPLY_CHANGES), delta_table)
 
     with pytest.raises(dc.Error):
@@ -102,7 +104,7 @@ def test_size_is_reported_before_data_is_read(
 
 def test_a_failed_fetch_leaves_no_partial_file(
     workspace: SimpleNamespace, delta_table: Path, tmp_path: Path
-):
+) -> None:
     serve(workspace, table_info(properties=APPLY_CHANGES), delta_table)
 
     with pytest.raises(dc.Error):
@@ -126,7 +128,7 @@ def test_a_bad_slice_is_a_package_error(
     tmp_path: Path,
     slice_: dict[str, object],
     message: str,
-):
+) -> None:
     serve(workspace, table_info(properties=APPLY_CHANGES), delta_table)
 
     with pytest.raises(dc.Error, match=message):
@@ -135,7 +137,7 @@ def test_a_bad_slice_is_a_package_error(
 
 def test_only_the_recorded_filters_are_applied(
     workspace: SimpleNamespace, delta_table: Path, tmp_path: Path
-):
+) -> None:
     deletes_only = {RECONCILIATION: "SELECT * FROM t WHERE (`t`.__DeleteVersion IS NULL)"}
     serve(workspace, table_info(properties=deletes_only), delta_table)
 
@@ -156,7 +158,7 @@ def test_only_the_recorded_filters_are_applied(
 )
 def test_a_reconciliation_query_beyond_known_filters_is_refused(
     workspace: SimpleNamespace, delta_table: Path, tmp_path: Path, query: str
-):
+) -> None:
     serve(workspace, table_info(properties={RECONCILIATION: query}), delta_table)
 
     with pytest.raises(dc.UnsupportedTable, match="refuses rather than return the wrong rows"):
@@ -167,7 +169,7 @@ def test_a_reconciliation_query_beyond_known_filters_is_refused(
 
 def test_helper_columns_of_a_materialized_view_are_dropped(
     workspace: SimpleNamespace, tmp_path: Path
-):
+) -> None:
     import pyarrow as pa
 
     storage = tmp_path / "view"
@@ -184,7 +186,7 @@ def test_helper_columns_of_a_materialized_view_are_dropped(
 
 def test_bookkeeping_columns_without_a_reconciliation_query_are_refused(
     workspace: SimpleNamespace, delta_table: Path, tmp_path: Path
-):
+) -> None:
     serve(workspace, table_info(), delta_table)
 
     with pytest.raises(dc.UnsupportedTable, match="__DeleteVersion, __MEETS_DROP_EXPECTATIONS"):
@@ -201,7 +203,7 @@ def test_bookkeeping_columns_without_a_reconciliation_query_are_refused(
 )
 def test_missing_values_from_databricks_are_errors(
     workspace: SimpleNamespace, delta_table: Path, tmp_path: Path, change: str, message: str
-):
+) -> None:
     info = table_info(properties=APPLY_CHANGES)
     if change == "full_name":
         info.full_name = None
@@ -224,7 +226,7 @@ def test_missing_values_from_databricks_are_errors(
 )
 def test_storage_and_extension_failures_are_package_errors(
     failure: duckdb.Error, error: type[dc.Error]
-):
+) -> None:
     from databricks_external_access.fetch import _reading
 
     with pytest.raises(error, match=r"dev\.silver\.prices"), _reading("dev.silver.prices"):
@@ -241,14 +243,16 @@ def test_storage_and_extension_failures_are_package_errors(
 )
 def test_unsupported_tables_are_rejected_before_asking_for_credentials(
     workspace: SimpleNamespace, tmp_path: Path, kind: TableType, fmt: DataSourceFormat | None
-):
+) -> None:
     workspace.tables.get = lambda _name: table_info(kind=kind, fmt=fmt)
 
     with pytest.raises(dc.UnsupportedTable, match="cannot be fetched"):
         dc.fetch("dev.silver.prices", dest=tmp_path)
 
 
-def test_pipeline_table_without_external_metadata(workspace: SimpleNamespace, tmp_path: Path):
+def test_pipeline_table_without_external_metadata(
+    workspace: SimpleNamespace, tmp_path: Path
+) -> None:
     workspace.tables.get = lambda _name: table_info()
     workspace.temporary_table_credentials.generate_temporary_table_credentials = raises(
         BadRequest("Request URL is required for table type STREAMING_TABLE.")
@@ -258,7 +262,7 @@ def test_pipeline_table_without_external_metadata(workspace: SimpleNamespace, tm
         dc.fetch("dev.silver.prices", dest=tmp_path)
 
 
-def test_missing_grant(workspace: SimpleNamespace, tmp_path: Path):
+def test_missing_grant(workspace: SimpleNamespace, tmp_path: Path) -> None:
     workspace.tables.get = lambda _name: table_info()
     workspace.temporary_table_credentials.generate_temporary_table_credentials = raises(
         PermissionDenied("Principal 'x' does not have EXTERNAL USE SCHEMA on Schema 'dev.silver'.")
@@ -268,7 +272,7 @@ def test_missing_grant(workspace: SimpleNamespace, tmp_path: Path):
         dc.fetch("dev.silver.prices", dest=tmp_path)
 
 
-def test_non_aws_credentials(workspace: SimpleNamespace, tmp_path: Path):
+def test_non_aws_credentials(workspace: SimpleNamespace, tmp_path: Path) -> None:
     from databricks.sdk.service.catalog import GenerateTemporaryTableCredentialResponse
 
     workspace.tables.get = lambda _name: table_info()
@@ -280,7 +284,7 @@ def test_non_aws_credentials(workspace: SimpleNamespace, tmp_path: Path):
         dc.fetch("dev.silver.prices", dest=tmp_path)
 
 
-def test_human_sizes():
+def test_human_sizes() -> None:
     assert [_human(n) for n in (0, 1023, 1024, 5 * 1024**2, 3 * 1024**4)] == [
         "0.0 B",
         "1023.0 B",

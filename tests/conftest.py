@@ -1,9 +1,11 @@
+"""Fakes shared by the tests: a Databricks client, table info and an apply_changes Delta table."""
+
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import NoReturn
 
 import pyarrow as pa
 import pytest
@@ -28,8 +30,10 @@ APPLY_CHANGES = {
 }
 
 
-def raises(error: Exception):
-    def _raise(*_args: Any, **_kwargs: Any) -> Any:
+def raises(error: Exception) -> Callable[..., NoReturn]:
+    """Return a stand-in for an SDK call that fails with ``error``."""
+
+    def _raise(*_args: object, **_kwargs: object) -> NoReturn:
         raise error
 
     return _raise
