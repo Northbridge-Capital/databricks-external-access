@@ -38,6 +38,16 @@ New here? Open the
 [changelog](https://github.com/Northbridge-Capital/databricks-external-access/blob/main/CHANGELOG.md).
 Available on [PyPI](https://pypi.org/project/databricks-external-access/).
 
+## For agents
+
+- **Provides:** the `databricks_external_access` library: browse a Databricks workspace's Unity
+  Catalog and fetch tables to local Parquet with no Databricks compute (`login`, `overview`,
+  `catalogs`, `schemas`, `tables`, `describe`, `fetch`).
+- **Concepts:** Unity Catalog (catalog, schema, table), external access and credential vending,
+  table size on storage, DuckDB `where` predicates, the package's error types.
+- **Entry points:** `src/databricks_external_access/__init__.py` (the public API),
+  `docs/design.md` (how it works), `examples/tutorial.ipynb` (a walkthrough).
+
 ## Setup
 
 1. Install it from PyPI with your package manager:
